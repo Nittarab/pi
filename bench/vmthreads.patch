@@ -1,0 +1,12 @@
+diff --git a/packages/coding-agent/vitest.config.ts b/packages/coding-agent/vitest.config.ts
+--- a/packages/coding-agent/vitest.config.ts
++++ b/packages/coding-agent/vitest.config.ts
+@@ -5,6 +5,7 @@
+ 	defineConfig({
+ 		test: {
+ 			globals: true,
+ 			environment: "node",
++			pool: "vmThreads",
+ 			testTimeout: 30000,
+ 			// Tests run offline by default; opt in with allowNetwork() from test/test-network-env.ts.
+ 			env: { PI_OFFLINE: "1" },

@@ -1,0 +1,128 @@
+name: bench-vmthreads-coding-agent
+
+# Benchmark-only harness. Lives on an orphan branch (bench/vmthreads-coding-agent)
+# that contains NO inherited workflows, so this is the only workflow that can run
+# from that branch. It checks out the immutable public upstream source at the pinned
+# SHA and, for the treatment arm, applies a one-line patch that sets the Vitest pool
+# to vmThreads (default is forks). Everything else is byte-identical between arms.
+
+on:
+  workflow_dispatch:
+    inputs:
+      arm:
+        description: 'Which arm to run'
+        required: true
+        type: choice
+        default: baseline
+        options:
+          - baseline
+          - treatment
+      pair:
+        description: 'Pair label (smoke, or 1..5)'
+        required: true
+        type: string
+        default: smoke
+  push:
+    branches:
+      - 'bench/vmthreads-coding-agent'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: bench-vmthreads-${{ github.run_id }}
+  cancel-in-progress: false
+
+jobs:
+  bench:
+    name: bench (${{ inputs.arm }} / pair ${{ inputs.pair }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - name: Runner checks (OS / CPU / RAM / parallelism)
+        run: |
+          set -euo pipefail
+          echo "== runner identity =="
+          echo "RUNNER_OS=$RUNNER_OS RUNNER_ARCH=$RUNNER_ARCH RUNNER_NAME=$RUNNER_NAME"
+          echo "ImageVersion=${ImageVersion:-unknown}"
+          echo "== OS =="
+          grep -E '^(NAME|VERSION)=' /etc/os-release || true
+          echo "== CPU =="
+          nproc
+          lscpu | grep -E 'Model name|^CPU\(s\)|Thread|Core|Socket|Architecture' || true
+          echo "== Node =="
+          node --version
+          echo "== parallelism (matches root vitest.config.ts maxWorkers formula) =="
+          node -e 'const o=require("node:os");console.log("availableParallelism="+o.availableParallelism());console.log("maxWorkers="+Math.max(2, Math.round(o.availableParallelism()*0.75)))'
+          echo "== memory =="
+          free -h || true
+          echo "== cgroup =="
+          stat -fc %T /sys/fs/cgroup 2>/dev/null || true
+          # sanity: this harness must run on the standard free Linux runner
+          [ "$RUNNER_OS" = "Linux" ] || { echo "ERROR: expected Linux runner"; exit 1; }
+
+      - name: Checkout benchmark harness (this branch)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Checkout immutable upstream source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: earendil-works/pi
+          ref: 661489daba03cc8549adb08505a5ccd49fc4af7a
+          path: src
+          persist-credentials: false
+
+      - name: Record source identity
+        working-directory: src
+        run: |
+          echo "source_sha=$(git rev-parse HEAD)"
+          git log -1 --format='%H %s'
+          [ "$(git rev-parse HEAD)" = "661489daba03cc8549adb08505a5ccd49fc4af7a" ] || { echo "ERROR: source SHA mismatch"; exit 1; }
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: 22
+
+      - name: Install system dependencies (fd, ripgrep) — matches ci.yml coding-agent lane
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends fd-find ripgrep
+          sudo ln -s "$(which fdfind)" /usr/local/bin/fd
+          printf 'fd: '; fd --version
+          printf 'rg: '; rg --version
+
+      - name: "Apply treatment patch (pool: vmThreads)"
+        if: inputs.arm == 'treatment'
+        working-directory: src
+        run: |
+          set -euo pipefail
+          git apply --check ../bench/vmthreads.patch
+          git apply ../bench/vmthreads.patch
+          echo "== applied patch diff =="
+          git diff
+
+      - name: Show effective pool configuration
+        working-directory: src
+        run: |
+          echo "arm=${{ inputs.arm }}  pair=${{ inputs.pair }}  event=${{ github.event_name }}"
+          echo "vitest version in lockfile:"
+          node -e 'const l=require("./package-lock.json");console.log(l.packages["node_modules/vitest"].version)'
+          if grep -n 'pool' packages/coding-agent/vitest.config.ts; then
+            echo "(explicit pool set above)"
+          else
+            echo "(no explicit pool -> vitest default: forks)"
+          fi
+
+      - name: "Install dependencies (matches ci.yml: npm ci --ignore-scripts)"
+        working-directory: src
+        run: npm ci --ignore-scripts
+
+      - name: "Build (matches ci.yml: npm run build)"
+        working-directory: src
+        run: npm run build
+
+      - name: Test (measured) — scripts/test-suite.sh coding-agent
+        working-directory: src
+        run: node ../bench/measure.mjs -- scripts/test-suite.sh coding-agent

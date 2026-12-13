@@ -107,6 +107,7 @@ jobs:
         working-directory: src
         run: |
           echo "arm=${{ inputs.arm }}  pair=${{ inputs.pair }}  event=${{ github.event_name }}"
+          echo "node=$(node --version)  npm=$(npm --version)"
           echo "vitest version in lockfile:"
           node -e 'const l=require("./package-lock.json");console.log(l.packages["node_modules/vitest"].version)'
           if grep -n 'pool' packages/coding-agent/vitest.config.ts; then

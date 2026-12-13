@@ -82,18 +82,15 @@ child.on("close", async (code, signal) => {
   const ended = process.hrtime.bigint();
   const wallMs = Number(ended - started) / 1e6;
 
-  // parse vitest summary lines
+  // parse vitest summary lines (strip ANSI first)
+  const plain = log.replace(/\x1b\[[0-9;?]*[A-Za-z]/g, "");
   const summary = {};
-  const lines = log.split("\n");
+  const lines = plain.split("\n");
   for (const line of lines) {
-    const mTestFiles = line.match(/Test Files\s+(\d+)\s+(?:passed|failed).*?\((\d+)\)/);
-    if (mTestFiles) { summary.testFiles = mTestFiles[1]; summary.testFilesTotal = mTestFiles[2]; }
-    const mTests = line.match(/Tests\s+(\d+)\s+(?:passed|failed).*?\((\d+)\)/);
-    if (mTests) { summary.tests = mTests[1]; summary.testsTotal = mTests[2]; }
-    const mSkips = line.match(/(\d+)\s+skipped/);
-    if (mSkips) summary.skipped = mSkips[1];
-    const mTodo = line.match(/(\d+)\s+todo/);
-    if (mTodo) summary.todo = mTodo[1];
+    const mTF = line.match(/Test Files\s+(\d+)\s+failed\s*\|\s*(\d+)\s+passed\s*\|\s*(\d+)\s+skipped\s*\((\d+)\)/);
+    if (mTF) { summary.testFiles = { failed: +mTF[1], passed: +mTF[2], skipped: +mTF[3], total: +mTF[4] }; }
+    const mT = line.match(/Tests\s+(\d+)\s+failed\s*\|\s*(\d+)\s+passed\s*\|\s*(\d+)\s+skipped\s*\((\d+)\)/);
+    if (mT) { summary.tests = { failed: +mT[1], passed: +mT[2], skipped: +mT[3], total: +mT[4] }; }
     const mDur = line.match(/Duration\s+([\d.]+[a-zµms]+)/);
     if (mDur) summary.vitestDuration = mDur[1];
   }
